@@ -22,7 +22,9 @@ export const PERSON_PHOTO_SORT_LABEL: Record<PersonPhotoSort, string> = {
   vecchie: "Data: meno recenti prima",
 };
 
-export function parsePersonPhotoSort(value: string | undefined): PersonPhotoSort {
+export function parsePersonPhotoSort(
+  value: string | undefined,
+): PersonPhotoSort {
   return PERSON_PHOTO_SORTS.find((s) => s === value) ?? "recenti";
 }
 
@@ -51,7 +53,10 @@ export type PersonAlbumOption = {
   photoIds: Set<number>;
 };
 
-const collator = new Intl.Collator("it", { sensitivity: "base", numeric: true });
+const collator = new Intl.Collator("it", {
+  sensitivity: "base",
+  numeric: true,
+});
 
 /**
  * Album da proporre nel filtro: quelli che contengono foto della persona e
@@ -78,7 +83,11 @@ export function personAlbumOptions(
   // Gli album con foto e i loro antenati (fermandosi sui cicli).
   const shown = new Set<number>();
   for (const id of direct.keys()) {
-    for (let cur = byId.get(id); cur && !shown.has(cur.id); cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
+    for (
+      let cur = byId.get(id);
+      cur && !shown.has(cur.id);
+      cur = cur.parent_id ? byId.get(cur.parent_id) : undefined
+    ) {
       shown.add(cur.id);
     }
   }
@@ -86,39 +95,105 @@ export function personAlbumOptions(
 
   const photosOf = (id: number) => {
     const out = new Set<number>();
-    for (const s of subtreeOf(id, nodes)) for (const p of direct.get(s) ?? []) out.add(p);
+    for (const s of subtreeOf(id, nodes))
+      for (const p of direct.get(s) ?? []) out.add(p);
     return out;
   };
 
   const children = new Map<number | null, AlbumNode[]>();
   for (const a of nodes) {
     // Un genitore non mostrato (non dovrebbe succedere) fa diventare l'album di primo livello.
-    const parent = a.parent_id !== null && shown.has(a.parent_id) ? a.parent_id : null;
+    const parent =
+      a.parent_id !== null && shown.has(a.parent_id) ? a.parent_id : null;
     children.set(parent, [...(children.get(parent) ?? []), a]);
   }
   const byDate = (a: AlbumNode, b: AlbumNode) => {
-    if (a.date_from && b.date_from && a.date_from.getTime() !== b.date_from.getTime())
+    if (
+      a.date_from &&
+      b.date_from &&
+      a.date_from.getTime() !== b.date_from.getTime()
+    )
       return b.date_from.getTime() - a.date_from.getTime();
     if (a.date_from && !b.date_from) return -1;
     if (!a.date_from && b.date_from) return 1;
     return collator.compare(a.title, b.title);
   };
-  const byTitle = (a: AlbumNode, b: AlbumNode) => collator.compare(a.title, b.title) || byDate(a, b);
+  const byTitle = (a: AlbumNode, b: AlbumNode) =>
+    collator.compare(a.title, b.title) || byDate(a, b);
 
   const out: PersonAlbumOption[] = [];
   const visited = new Set<number>();
   const walk = (parent: number | null, path: string, depth: number) => {
     // Primo livello dal più recente; i sotto-album per nome (spesso sono date o luoghi).
-    const list = [...(children.get(parent) ?? [])].sort(depth === 1 ? byDate : byTitle);
+    const list = [...(children.get(parent) ?? [])].sort(
+      depth === 1 ? byDate : byTitle,
+    );
     for (const a of list) {
       if (visited.has(a.id)) continue;
       visited.add(a.id);
       const label = path ? `${path}${PATH_SEP}${a.title}` : a.title;
       const photoIds = photosOf(a.id);
-      out.push({ id: a.id, public_id: a.public_id, title: a.title, label, depth, count: photoIds.size, photoIds });
+      out.push({
+        id: a.id,
+        public_id: a.public_id,
+        title: a.title,
+        label,
+        depth,
+        count: photoIds.size,
+        photoIds,
+      });
       walk(a.id, label, depth + 1);
     }
   };
   walk(null, "", 1);
   return out;
+}
+
+/**
+ * Parametri dell'URL della foto aperta dalla pagina di una persona: la foto
+ * si scorre (frecce, swipe, lightbox) tra le foto di quella persona, con
+ * l'ordine del cookie e il filtro album della pagina. Non si usa `album`,
+ * che nella pagina della foto vuol dire "scorri l'album".
+ */
+export const PHOTO_PERSON_PARAM = "persona";
+export const PHOTO_PERSON_ALBUM_PARAM = "persona_album";
+
+/** Query della foto aperta dalla pagina della persona (con l'eventuale album scelto). */
+export function personPhotoQuery(
+  personPublicId: string,
+  albumPublicId?: string | null,
+): Record<string, string> {
+  return {
+    [PHOTO_PERSON_PARAM]: personPublicId,
+    ...(albumPublicId ? { [PHOTO_PERSON_ALBUM_PARAM]: albumPublicId } : {}),
+  };
+}
+
+/**
+ * Foto precedente e successiva di `id` nell'elenco già ordinato e filtrato,
+ * e posizione (da 1). null se la foto non è nell'elenco (per esempio il
+ * volto è stato tolto nel frattempo): allora la foto si mostra senza frecce.
+ */
+export function neighborIds(
+  ids: readonly number[],
+  id: number,
+): {
+  prev: number | null;
+  next: number | null;
+  index: number;
+  total: number;
+} | null {
+  const i = ids.indexOf(id);
+  if (i < 0) return null;
+  return {
+    prev: i > 0 ? ids[i - 1] : null,
+    next: i < ids.length - 1 ? ids[i + 1] : null,
+    index: i + 1,
+    total: ids.length,
+  };
+}
+
+/** Pagina della griglia della persona in cui sta la foto in posizione `index` (da 1). */
+export function pageOfIndex(index: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(index / pageSize));
 }

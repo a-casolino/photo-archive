@@ -1,29 +1,52 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { deletePersonAction, mergePersonAction, removeFacesAction, renamePersonAction } from "@/app/actions/people";
+import {
+  deletePersonAction,
+  mergePersonAction,
+  removeFacesAction,
+  renamePersonAction,
+} from "@/app/actions/people";
 import { ActionForm } from "@/app/ui/action-form";
-import { pathWith, SelectableMasonry, SelectToggle } from "@/app/ui/gallery/photo-select";
+import {
+  pathWith,
+  SelectableMasonry,
+  SelectToggle,
+} from "@/app/ui/gallery/photo-select";
 import { PhotoTrashNotice } from "@/app/ui/gallery/trash-notice";
-import { PAGE_SIZE, Pager, parsePage, photoItems } from "@/app/ui/gallery/views";
+import {
+  PAGE_SIZE,
+  Pager,
+  parsePage,
+  photoItems,
+} from "@/app/ui/gallery/views";
 import { NavSelect } from "@/app/ui/nav-select";
 import { FaceGrid } from "@/app/ui/people/faces";
 import { SortSelect } from "@/app/ui/sort-select";
 import { formatCount } from "@/lib/format";
 import { signKeys } from "@/lib/gallery";
-import { albumLinksOfPhotos, albumNodes, getPerson, listPeople, personFaces, personPhotoIds, photoCardsByIds } from "@/lib/people";
+import {
+  getPerson,
+  listPeople,
+  personFaces,
+  personPhotoList,
+  photoCardsByIds,
+} from "@/lib/people";
 import {
   PERSON_ALBUM_PARAM,
   PERSON_PHOTO_SORT_COOKIE,
   PERSON_PHOTO_SORT_LABEL,
   PERSON_PHOTO_SORTS,
   parsePersonPhotoSort,
-  personAlbumOptions,
+  personPhotoQuery,
 } from "@/lib/person-photo-rules";
 import { requireOwner } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 
-export default async function PersonPage({ params, searchParams }: PageProps<"/persone/[id]">) {
+export default async function PersonPage({
+  params,
+  searchParams,
+}: PageProps<"/persone/[id]">) {
   await requireOwner();
   const { id } = await params;
   const person = await getPerson(id);
@@ -37,24 +60,35 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
 
   // Tutti gli id in ordine (query leggera), poi album, filtro e pagina in memoria:
   // le schede complete si leggono solo per le foto della pagina mostrata.
-  const [allIds, faces, people, albums] = await Promise.all([
-    personPhotoIds(person.id, sort),
-    personFaces(person.id),
-    listPeople(),
-    albumNodes(),
-  ]);
-  const albumOptions = personAlbumOptions(await albumLinksOfPhotos(allIds), albums);
-  const albumParam = typeof sp[PERSON_ALBUM_PARAM] === "string" ? sp[PERSON_ALBUM_PARAM] : undefined;
-  const album = albumOptions.find((a) => a.public_id === albumParam);
-  const ids = album ? allIds.filter((id) => album.photoIds.has(id)) : allIds;
+  const albumParam =
+    typeof sp[PERSON_ALBUM_PARAM] === "string"
+      ? sp[PERSON_ALBUM_PARAM]
+      : undefined;
+  const [{ allIds, ids, albumOptions, album }, faces, people] =
+    await Promise.all([
+      personPhotoList(person.id, sort, albumParam),
+      personFaces(person.id),
+      listPeople(),
+    ]);
   const total = ids.length;
 
-  const filterQuery: Record<string, string> = album ? { [PERSON_ALBUM_PARAM]: album.public_id } : {};
-  const listQuery: Record<string, string> = { ...filterQuery, ...(page > 1 ? { pagina: String(page) } : {}) };
+  const filterQuery: Record<string, string> = album
+    ? { [PERSON_ALBUM_PARAM]: album.public_id }
+    : {};
+  const listQuery: Record<string, string> = {
+    ...filterQuery,
+    ...(page > 1 ? { pagina: String(page) } : {}),
+  };
   const here = pathWith(base, listQuery);
+  const photoQuery = personPhotoQuery(person.public_id, album?.public_id);
 
-  const photos = await photoCardsByIds(ids.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE));
-  const urls = await signKeys([...photos.map((p) => p.thumb_key), ...faces.map((f) => f.face_key)]);
+  const photos = await photoCardsByIds(
+    ids.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+  );
+  const urls = await signKeys([
+    ...photos.map((p) => p.thumb_key),
+    ...faces.map((f) => f.face_key),
+  ]);
   const others = people.filter((p) => p.id !== person.id);
 
   return (
@@ -81,7 +115,10 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
                 label="Ordina foto"
                 cookie={PERSON_PHOTO_SORT_COOKIE}
                 value={sort}
-                options={PERSON_PHOTO_SORTS.map((s) => ({ value: s, label: PERSON_PHOTO_SORT_LABEL[s] }))}
+                options={PERSON_PHOTO_SORTS.map((s) => ({
+                  value: s,
+                  label: PERSON_PHOTO_SORT_LABEL[s],
+                }))}
               />
             )}
             {albumOptions.length > 0 && (
@@ -101,7 +138,14 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
               />
             )}
             {total > 0 && (
-              <SelectToggle selecting={selecting} href={selecting ? here : pathWith(base, { ...listQuery, seleziona: "1" })} />
+              <SelectToggle
+                selecting={selecting}
+                href={
+                  selecting
+                    ? here
+                    : pathWith(base, { ...listQuery, seleziona: "1" })
+                }
+              />
             )}
           </div>
         )}
@@ -111,23 +155,41 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
       {total > 0 ? (
         <>
           <SelectableMasonry
-            items={photoItems(photos, urls, (pid) => `/foto/${pid}`, { badges: true })}
+            // La foto si apre con le frecce tra le foto della persona (stesso ordine e filtro album).
+            items={photoItems(
+              photos,
+              urls,
+              (pid) => pathWith(`/foto/${pid}`, photoQuery),
+              { badges: true },
+            )}
             selecting={selecting}
             back={here}
           />
-          <Pager base={base} page={page} total={total} query={new URLSearchParams(filterQuery).toString()} />
+          <Pager
+            base={base}
+            page={page}
+            total={total}
+            query={new URLSearchParams(filterQuery).toString()}
+          />
         </>
       ) : album ? (
         <p className="muted">
-          Nessuna foto di {person.name} in questo album. <Link href={base}>Mostra tutte</Link>
+          Nessuna foto di {person.name} in questo album.{" "}
+          <Link href={base}>Mostra tutte</Link>
         </p>
       ) : (
         <p className="muted">Nessuna foto confermata.</p>
       )}
 
       <details className="card owner-tools">
-        <summary>Volti di {person.name} ({formatCount(faces.length)}{faces.length >= 120 ? "+" : ""})</summary>
-        <p className="muted">Spunta i volti che non sono di {person.name} e toglili: non verranno più proposti per lei/lui.</p>
+        <summary>
+          Volti di {person.name} ({formatCount(faces.length)}
+          {faces.length >= 120 ? "+" : ""})
+        </summary>
+        <p className="muted">
+          Spunta i volti che non sono di {person.name} e toglili: non verranno
+          più proposti per lei/lui.
+        </p>
         <form action={removeFacesAction}>
           <input type="hidden" name="person" value={person.public_id} />
           <FaceGridUnchecked faces={faces} urls={urls} />
@@ -144,7 +206,12 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
             <input type="hidden" name="person" value={person.public_id} />
             <label>
               Nome
-              <input name="name" defaultValue={person.name} required maxLength={120} />
+              <input
+                name="name"
+                defaultValue={person.name}
+                required
+                maxLength={120}
+              />
             </label>
           </ActionForm>
 
@@ -169,7 +236,12 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/p
 
           <form action={deletePersonAction} style={{ marginTop: 12 }}>
             <input type="hidden" name="person" value={person.public_id} />
-            <Button type="submit" variant="danger" size="sm" className="h-auto min-h-8 whitespace-normal py-1.5 text-left">
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
+            >
               Elimina {person.name} e i suoi volti (le foto restano)
             </Button>
           </form>
