@@ -4,8 +4,19 @@ import { cached } from "./cache";
 import { execute, getConnection, query, queryOne } from "./db";
 import { centroid } from "./faces/cluster";
 import { decodeEmbedding, encodeEmbedding } from "./faces/embedding";
-import { CARD_COLUMNS, LINKED_EXPORT, type PhotoCard } from "./gallery";
-import type { AlbumNode, PersonPhotoSort } from "./person-photo-rules";
+import {
+  CARD_COLUMNS,
+  LINKED_EXPORT,
+  type Neighbors,
+  type PhotoCard,
+} from "./gallery";
+import {
+  neighborIds,
+  personAlbumOptions,
+  type AlbumNode,
+  type PersonAlbumOption,
+  type PersonPhotoSort,
+} from "./person-photo-rules";
 
 /*
  * Persone e volti per le pagine del proprietario. I chiamanti fanno
@@ -64,12 +75,18 @@ async function listPeopleUncached(): Promise<PersonListItem[]> {
 }
 
 /** Persone con almeno una foto confermata, per i filtri (solo proprietario). */
-export async function peopleOptions(): Promise<{ id: number; public_id: string; name: string }[]> {
-  const rows = await cached("volti:opzioni", ["volti"], () => peopleOptionsUncached());
+export async function peopleOptions(): Promise<
+  { id: number; public_id: string; name: string }[]
+> {
+  const rows = await cached("volti:opzioni", ["volti"], () =>
+    peopleOptionsUncached(),
+  );
   return [...rows];
 }
 
-async function peopleOptionsUncached(): Promise<{ id: number; public_id: string; name: string }[]> {
+async function peopleOptionsUncached(): Promise<
+  { id: number; public_id: string; name: string }[]
+> {
   return query(
     `SELECT pe.id, pe.public_id, pe.name FROM people pe
       WHERE EXISTS (SELECT 1 FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed')
@@ -78,7 +95,10 @@ async function peopleOptionsUncached(): Promise<{ id: number; public_id: string;
 }
 
 export async function getPerson(publicId: string): Promise<Person | null> {
-  return queryOne<Person>("SELECT id, public_id, name, cover_face_id FROM people WHERE public_id = ?", [publicId]);
+  return queryOne<Person>(
+    "SELECT id, public_id, name, cover_face_id FROM people WHERE public_id = ?",
+    [publicId],
+  );
 }
 
 /** Un gruppo di volti senza nome viene proposto solo da questo numero di volti in su: i più piccoli sono quasi sempre sconosciuti. */
@@ -121,7 +141,11 @@ async function facesSummaryUncached(): Promise<FacesSummary> {
     ),
   ]);
   // SUM restituisce un DECIMAL (stringa per mysql2), o NULL se non ci sono gruppi.
-  return { ...row!, groups: Number(sizes?.big ?? 0), smallGroups: Number(sizes?.small ?? 0) };
+  return {
+    ...row!,
+    groups: Number(sizes?.big ?? 0),
+    smallGroups: Number(sizes?.small ?? 0),
+  };
 }
 
 export type Cluster = { cluster_id: number; size: number; faces: FaceTile[] };
@@ -130,7 +154,12 @@ export type Cluster = { cluster_id: number; size: number; faces: FaceTile[] };
  * Gruppi di volti senza nome con almeno MIN_CLUSTER_SIZE volti, dal più grande, con i primi volti di ognuno.
  * Con `first` quel gruppo viene mostrato per primo, anche se è più piccolo (es. volti appena ripristinati).
  */
-export async function listClusters(offset: number, limit: number, perCluster = 18, first = 0): Promise<Cluster[]> {
+export async function listClusters(
+  offset: number,
+  limit: number,
+  perCluster = 18,
+  first = 0,
+): Promise<Cluster[]> {
   const groups = await query<{ cluster_id: number; size: number }>(
     `SELECT f.cluster_id, COUNT(*) AS size FROM faces f JOIN photos p ON p.id = f.photo_id AND p.deleted_at IS NULL
       WHERE f.status = 'unknown' AND f.cluster_id IS NOT NULL
@@ -148,11 +177,17 @@ export async function listClusters(offset: number, limit: number, perCluster = 1
      ) t WHERE rn <= ?`,
     [groups.map((g) => g.cluster_id), perCluster],
   );
-  return groups.map((g) => ({ ...g, faces: faces.filter((f) => f.cluster_id === g.cluster_id) }));
+  return groups.map((g) => ({
+    ...g,
+    faces: faces.filter((f) => f.cluster_id === g.cluster_id),
+  }));
 }
 
 /** Volti messi da parte con "Non mi interessa", gli ultimi prima. */
-export async function listIgnoredFaces(offset: number, limit: number): Promise<FaceTile[]> {
+export async function listIgnoredFaces(
+  offset: number,
+  limit: number,
+): Promise<FaceTile[]> {
   return query<FaceTile>(
     `SELECT ${FACE_TILE}
        FROM faces f JOIN photos p ON p.id = f.photo_id AND p.deleted_at IS NULL
@@ -163,7 +198,9 @@ export async function listIgnoredFaces(offset: number, limit: number): Promise<F
 }
 
 /** Suggerimenti raggruppati per persona, i più sicuri prima. */
-export async function listSuggestions(limitPerPerson = 60): Promise<{ person: Person; total: number; faces: FaceTile[] }[]> {
+export async function listSuggestions(
+  limitPerPerson = 60,
+): Promise<{ person: Person; total: number; faces: FaceTile[] }[]> {
   const people = await query<Person & { total: number }>(
     `SELECT pe.id, pe.public_id, pe.name, pe.cover_face_id, COUNT(*) AS total
        FROM faces f JOIN people pe ON pe.id = f.person_id
@@ -201,7 +238,10 @@ const PERSON_PHOTOS_WHERE = `
  * data in fondo). Una sola query leggera (solo id): filtro per album,
  * conteggio e pagina si fanno poi su questo elenco.
  */
-export async function personPhotoIds(personId: number, sort: PersonPhotoSort): Promise<number[]> {
+export async function personPhotoIds(
+  personId: number,
+  sort: PersonPhotoSort,
+): Promise<number[]> {
   const dir = sort === "vecchie" ? "ASC" : "DESC";
   const rows = await query<{ id: number }>(
     `SELECT p.id FROM photos p
@@ -217,7 +257,9 @@ export async function personPhotoIds(personId: number, sort: PersonPhotoSort): P
  * collegato (dopo l'unione degli album, nell'album c'è il JPEG lavorato e il
  * CR2 no). photo_id è sempre la foto indicata.
  */
-export async function albumLinksOfPhotos(photoIds: number[]): Promise<{ album_id: number; photo_id: number }[]> {
+export async function albumLinksOfPhotos(
+  photoIds: number[],
+): Promise<{ album_id: number; photo_id: number }[]> {
   if (photoIds.length === 0) return [];
   return query<{ album_id: number; photo_id: number }>(
     `SELECT ap.album_id, ap.photo_id FROM album_photos ap WHERE ap.photo_id IN (?)
@@ -232,7 +274,73 @@ export async function albumLinksOfPhotos(photoIds: number[]): Promise<{ album_id
 
 /** Album fuori dal cestino, solo i campi per l'albero del filtro. */
 export async function albumNodes(): Promise<AlbumNode[]> {
-  return query<AlbumNode>("SELECT id, public_id, title, parent_id, date_from FROM albums WHERE deleted_at IS NULL");
+  return query<AlbumNode>(
+    "SELECT id, public_id, title, parent_id, date_from FROM albums WHERE deleted_at IS NULL",
+  );
+}
+
+/**
+ * Foto della persona come le mostra la sua pagina: tutte in ordine, gli album
+ * del filtro e, se `albumPublicId` è uno di questi, solo le foto dell'album
+ * (con i sotto-album). La stessa funzione serve la pagina della persona e le
+ * frecce della foto aperta da lì, così l'ordine è sempre lo stesso.
+ */
+export async function personPhotoList(
+  personId: number,
+  sort: PersonPhotoSort,
+  albumPublicId?: string,
+): Promise<{
+  allIds: number[];
+  ids: number[];
+  albumOptions: PersonAlbumOption[];
+  album?: PersonAlbumOption;
+}> {
+  const [allIds, albums] = await Promise.all([
+    personPhotoIds(personId, sort),
+    albumNodes(),
+  ]);
+  const albumOptions = personAlbumOptions(
+    await albumLinksOfPhotos(allIds),
+    albums,
+  );
+  const album = albumPublicId
+    ? albumOptions.find((a) => a.public_id === albumPublicId)
+    : undefined;
+  const ids = album ? allIds.filter((id) => album.photoIds.has(id)) : allIds;
+  return { allIds, ids, albumOptions, album };
+}
+
+/**
+ * Foto precedente e successiva tra quelle della persona (stesso ordine e
+ * filtro album della sua pagina), con le anteprime da precaricare. null se
+ * la foto non è (più) tra quelle della persona.
+ */
+export async function personNeighbors(
+  personId: number,
+  photoId: number,
+  sort: PersonPhotoSort,
+  albumPublicId?: string,
+): Promise<(Neighbors & { album?: PersonAlbumOption }) | null> {
+  // Senza filtro album basta l'elenco degli id (una query leggera).
+  const list = albumPublicId
+    ? await personPhotoList(personId, sort, albumPublicId)
+    : { ids: await personPhotoIds(personId, sort), album: undefined };
+  const n = neighborIds(list.ids, photoId);
+  if (!n) return null;
+  const cards = await photoCardsByIds(
+    [n.prev, n.next].filter((id): id is number => id !== null),
+  );
+  const card = (id: number | null) =>
+    id === null ? undefined : cards.find((c) => c.id === id);
+  return {
+    prev: card(n.prev)?.public_id ?? null,
+    next: card(n.next)?.public_id ?? null,
+    prevPreview: card(n.prev)?.preview_key ?? null,
+    nextPreview: card(n.next)?.preview_key ?? null,
+    index: n.index,
+    total: n.total,
+    album: list.album,
+  };
 }
 
 /** Schede delle foto indicate, nello stesso ordine degli id. */
@@ -250,7 +358,10 @@ export async function photoCardsByIds(ids: number[]): Promise<PhotoCard[]> {
 }
 
 /** Volti confermati della persona (per togliere quelli sbagliati). */
-export async function personFaces(personId: number, limit = 120): Promise<FaceTile[]> {
+export async function personFaces(
+  personId: number,
+  limit = 120,
+): Promise<FaceTile[]> {
   return query<FaceTile>(
     `SELECT ${FACE_TILE} FROM faces f JOIN photos p ON p.id = f.photo_id AND p.deleted_at IS NULL
       WHERE f.person_id = ? AND f.status = 'confirmed'
@@ -260,7 +371,9 @@ export async function personFaces(personId: number, limit = 120): Promise<FaceTi
 }
 
 /** Nomi delle persone confermate in una foto (pagina della foto). */
-export async function peopleInPhoto(photoId: number): Promise<{ public_id: string; name: string }[]> {
+export async function peopleInPhoto(
+  photoId: number,
+): Promise<{ public_id: string; name: string }[]> {
   return query<{ public_id: string; name: string }>(
     `SELECT DISTINCT pe.public_id, pe.name FROM faces f JOIN people pe ON pe.id = f.person_id
       WHERE f.photo_id = ? AND f.status = 'confirmed' ORDER BY pe.name`,
@@ -276,10 +389,16 @@ export const PERSON_NAME_MAX = 120;
 
 /** Persona con questo nome (maiuscole e accenti non contano), creata se manca. */
 export async function findOrCreatePerson(name: string): Promise<Person> {
-  const existing = await queryOne<Person>("SELECT id, public_id, name, cover_face_id FROM people WHERE name = ?", [name]);
+  const existing = await queryOne<Person>(
+    "SELECT id, public_id, name, cover_face_id FROM people WHERE name = ?",
+    [name],
+  );
   if (existing) return existing;
   const publicId = randomBase62(22);
-  const res = await execute("INSERT INTO people (public_id, name) VALUES (?, ?)", [publicId, name]);
+  const res = await execute(
+    "INSERT INTO people (public_id, name) VALUES (?, ?)",
+    [publicId, name],
+  );
   return { id: res.insertId, public_id: publicId, name, cover_face_id: null };
 }
 
@@ -311,7 +430,11 @@ export async function refreshPerson(personId: number): Promise<void> {
  * vengono segnati come "non è lei/lui", così il raggruppamento notturno
  * non li ripropone come suggerimenti per la stessa persona.
  */
-export async function nameCluster(clusterId: number, personId: number, excludedFaceIds: number[]): Promise<number> {
+export async function nameCluster(
+  clusterId: number,
+  personId: number,
+  excludedFaceIds: number[],
+): Promise<number> {
   const conn = await getConnection();
   try {
     await conn.beginTransaction();
@@ -344,9 +467,10 @@ export async function nameCluster(clusterId: number, personId: number, excludedF
 
 /** "Non mi interessa": i volti del gruppo non vengono più proposti. */
 export async function ignoreCluster(clusterId: number): Promise<void> {
-  await execute("UPDATE faces SET status = 'ignored', cluster_id = NULL WHERE cluster_id = ? AND status = 'unknown'", [
-    clusterId,
-  ]);
+  await execute(
+    "UPDATE faces SET status = 'ignored', cluster_id = NULL WHERE cluster_id = ? AND status = 'unknown'",
+    [clusterId],
+  );
 }
 
 /**
@@ -354,18 +478,25 @@ export async function ignoreCluster(clusterId: number): Promise<void> {
  * nuovo così si vedono subito in "Da riconoscere". Il prossimo
  * raggruppamento (npm run volti) li rimette con i volti simili.
  */
-export async function restoreIgnoredFaces(faceIds: number[]): Promise<{ restored: number; clusterId: number }> {
+export async function restoreIgnoredFaces(
+  faceIds: number[],
+): Promise<{ restored: number; clusterId: number }> {
   if (!faceIds.length) return { restored: 0, clusterId: 0 };
-  const row = await queryOne<{ next: number }>("SELECT COALESCE(MAX(cluster_id), 0) + 1 AS next FROM faces");
+  const row = await queryOne<{ next: number }>(
+    "SELECT COALESCE(MAX(cluster_id), 0) + 1 AS next FROM faces",
+  );
   const clusterId = row!.next;
-  const res = await execute("UPDATE faces SET status = 'unknown', cluster_id = ? WHERE status = 'ignored' AND id IN (?)", [
-    clusterId,
-    faceIds,
-  ]);
+  const res = await execute(
+    "UPDATE faces SET status = 'unknown', cluster_id = ? WHERE status = 'ignored' AND id IN (?)",
+    [clusterId, faceIds],
+  );
   return { restored: res.affectedRows, clusterId };
 }
 
-export async function confirmSuggestions(personId: number, faceIds: number[]): Promise<void> {
+export async function confirmSuggestions(
+  personId: number,
+  faceIds: number[],
+): Promise<void> {
   if (!faceIds.length) return;
   await execute(
     `UPDATE faces SET status = 'confirmed', suggest_score = NULL, confirmed_at = UTC_TIMESTAMP()
@@ -379,7 +510,10 @@ export async function confirmSuggestions(personId: number, faceIds: number[]): P
  * mostrati), tranne i volti esclusi. Un solo UPDATE sull'indice
  * (person_id, status); le foto nel cestino restano fuori, come nel conteggio.
  */
-export async function confirmAllSuggestions(personId: number, excludedFaceIds: number[]): Promise<number> {
+export async function confirmAllSuggestions(
+  personId: number,
+  excludedFaceIds: number[],
+): Promise<number> {
   const res = await execute(
     `UPDATE faces f JOIN photos p ON p.id = f.photo_id AND p.deleted_at IS NULL
         SET f.status = 'confirmed', f.suggest_score = NULL, f.confirmed_at = UTC_TIMESTAMP()
@@ -390,17 +524,23 @@ export async function confirmAllSuggestions(personId: number, excludedFaceIds: n
 }
 
 /** "Non è lei/lui": il volto torna senza nome e non verrà più proposto per questa persona. */
-export async function rejectFaces(personId: number, faceIds: number[], from: "suggested" | "confirmed"): Promise<void> {
+export async function rejectFaces(
+  personId: number,
+  faceIds: number[],
+  from: "suggested" | "confirmed",
+): Promise<void> {
   if (!faceIds.length) return;
   const ids = (
-    await query<{ id: number }>("SELECT id FROM faces WHERE person_id = ? AND status = ? AND id IN (?)", [
-      personId,
-      from,
-      faceIds,
-    ])
+    await query<{ id: number }>(
+      "SELECT id FROM faces WHERE person_id = ? AND status = ? AND id IN (?)",
+      [personId, from, faceIds],
+    )
   ).map((r) => r.id);
   if (!ids.length) return;
-  await execute("INSERT IGNORE INTO face_rejections (face_id, person_id) VALUES ?", [ids.map((id) => [id, personId])]);
+  await execute(
+    "INSERT IGNORE INTO face_rejections (face_id, person_id) VALUES ?",
+    [ids.map((id) => [id, personId])],
+  );
   await execute(
     `UPDATE faces SET status = 'unknown', person_id = NULL, suggest_score = NULL, confirmed_at = NULL, cluster_id = NULL
       WHERE id IN (?)`,
@@ -408,21 +548,39 @@ export async function rejectFaces(personId: number, faceIds: number[], from: "su
   );
 }
 
-export async function renamePerson(personId: number, name: string): Promise<{ error: string } | { ok: true }> {
-  const clash = await queryOne<{ id: number }>("SELECT id FROM people WHERE name = ? AND id <> ?", [name, personId]);
-  if (clash) return { error: "Esiste già una persona con questo nome: usa \"Unisci\" se sono la stessa." };
+export async function renamePerson(
+  personId: number,
+  name: string,
+): Promise<{ error: string } | { ok: true }> {
+  const clash = await queryOne<{ id: number }>(
+    "SELECT id FROM people WHERE name = ? AND id <> ?",
+    [name, personId],
+  );
+  if (clash)
+    return {
+      error:
+        'Esiste già una persona con questo nome: usa "Unisci" se sono la stessa.',
+    };
   await execute("UPDATE people SET name = ? WHERE id = ?", [name, personId]);
   return { ok: true };
 }
 
 /** Sposta volti e scarti di `fromId` su `intoId` ed elimina `fromId`. */
-export async function mergePeople(fromId: number, intoId: number): Promise<void> {
+export async function mergePeople(
+  fromId: number,
+  intoId: number,
+): Promise<void> {
   if (fromId === intoId) return;
   const conn = await getConnection();
   try {
     await conn.beginTransaction();
-    await conn.query("UPDATE people SET cover_face_id = NULL WHERE id = ?", [fromId]);
-    await conn.query("UPDATE faces SET person_id = ? WHERE person_id = ?", [intoId, fromId]);
+    await conn.query("UPDATE people SET cover_face_id = NULL WHERE id = ?", [
+      fromId,
+    ]);
+    await conn.query("UPDATE faces SET person_id = ? WHERE person_id = ?", [
+      intoId,
+      fromId,
+    ]);
     await conn.query(
       "INSERT IGNORE INTO face_rejections (face_id, person_id, created_at) SELECT face_id, ?, created_at FROM face_rejections WHERE person_id = ?",
       [intoId, fromId],
@@ -447,7 +605,9 @@ export async function deletePerson(personId: number): Promise<void> {
   const conn = await getConnection();
   try {
     await conn.beginTransaction();
-    await conn.query("UPDATE people SET cover_face_id = NULL WHERE id = ?", [personId]);
+    await conn.query("UPDATE people SET cover_face_id = NULL WHERE id = ?", [
+      personId,
+    ]);
     await conn.query("DELETE FROM faces WHERE person_id = ?", [personId]);
     await conn.query("DELETE FROM people WHERE id = ?", [personId]);
     await conn.commit();
